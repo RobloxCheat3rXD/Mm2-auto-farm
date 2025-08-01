@@ -1,0 +1,190 @@
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local LocalPlayer = Players.LocalPlayer
+
+local isRunning = false
+local hasReset = false
+local hasExecutedOnce = false
+local TWEEN_SPEED = 20
+local TELEPORT_DISTANCE = 200
+local visitedCoins = {}
+local coinCollectorThread
+
+local function getCharacter()
+	return LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+end
+
+local function initializeCharacter()
+	local character = getCharacter()
+	local hrp = character:WaitForChild("HumanoidRootPart", 5)
+	local hum = character:WaitForChild("Humanoid", 5)
+	return character, hrp, hum
+end
+
+local character, hrp, hum = initializeCharacter()
+
+local function findActiveCoinContainer()
+	for _, child in ipairs(Workspace:GetChildren()) do
+		if child:FindFirstChild("CoinContainer") then
+			return child.CoinContainer
+		end
+	end
+	return nil
+end
+
+local function findNearestCoin(container)
+	local nearest, shortest = nil, math.huge
+	for _, coin in ipairs(container:GetChildren()) do
+		if coin:IsA("BasePart") and not visitedCoins[coin] then
+			local dist = (hrp.Position - coin.Position).Magnitude
+			if dist < shortest then
+				shortest = dist
+				nearest = coin
+			end
+		end
+	end
+	return nearest
+end
+
+local function teleportToCoin(coin)
+	if coin then
+		hrp.CFrame = CFrame.new(coin.Position)
+		visitedCoins[coin] = true
+	end
+end
+
+local function tweenToCoin(coin)
+	if coin then
+		visitedCoins[coin] = true
+		local dist = (hrp.Position - coin.Position).Magnitude
+		local tweenInfo = TweenInfo.new(dist / TWEEN_SPEED, Enum.EasingStyle.Linear)
+		local goal = {CFrame = CFrame.new(coin.Position)}
+		local tween = TweenService:Create(hrp, tweenInfo, goal)
+		tween:Play()
+		hasReset = false
+		tween.Completed:Wait()
+	end
+end
+
+local function playFall()
+	hum:SetStateEnabled(Enum.HumanoidStateType.Freefall, true)
+	hum:ChangeState(Enum.HumanoidStateType.Freefall)
+end
+
+local function checkCoinVisualsGone()
+	local container = findActiveCoinContainer()
+	if container then
+		for _, coin in ipairs(container:GetChildren()) do
+			if coin:IsA("BasePart") and coin:FindFirstChild("CoinVisual") then
+				return
+			end
+		end
+		if not hasReset then
+			character:BreakJoints()
+			visitedCoins = {}
+			hasReset = true
+			task.wait(1)
+		end
+		if not hasExecutedOnce then
+			hasExecutedOnce = true
+		end
+		isRunning = false
+	end
+end
+
+local function collectCoins()
+	while isRunning do
+		if not character or not hrp or not hum or not character.Parent then
+			character, hrp, hum = initializeCharacter()
+		end
+
+		local container = findActiveCoinContainer()
+		if not container then task.wait(0.1) continue end
+
+		local coin = findNearestCoin(container)
+		if not coin then task.wait(0.1) continue end
+
+		checkCoinVisualsGone()
+		if not isRunning then break end
+
+		local distance = (hrp.Position - coin.Position).Magnitude
+		if distance >= TELEPORT_DISTANCE then
+			teleportToCoin(coin)
+		else
+			tweenToCoin(coin)
+		end
+
+		playFall()
+		checkCoinVisualsGone()
+
+		task.wait(0.01)
+	end
+end
+
+local function startCollector()
+	if isRunning then return end
+	isRunning = true
+	collectCoins()
+end
+
+local function stopCollector()
+	isRunning = false
+end
+
+local ScreenGui = Instance.new("ScreenGui", LocalPlayer:WaitForChild("PlayerGui"))
+ScreenGui.Name = "AmareHubAutoFarm"
+ScreenGui.ResetOnSpawn = false
+
+local Frame = Instance.new("Frame", ScreenGui)
+Frame.Size = UDim2.new(0, 250, 0, 110)
+Frame.Position = UDim2.new(0, 20, 0.5, -55)
+Frame.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+Frame.BorderSizePixel = 0
+Frame.BackgroundTransparency = 0.1
+Frame.Active = true
+Frame.Draggable = true
+
+local UICorner = Instance.new("UICorner", Frame)
+UICorner.CornerRadius = UDim.new(0, 8)
+
+local Title = Instance.new("TextLabel", Frame)
+Title.Size = UDim2.new(1, 0, 0, 30)
+Title.BackgroundTransparency = 1
+Title.Text = "Amare Auto Farm"
+Title.TextColor3 = Color3.new(1, 1, 1)
+Title.Font = Enum.Font.GothamSemibold
+Title.TextSize = 16
+
+local Toggle = Instance.new("TextButton", Frame)
+Toggle.Size = UDim2.new(0.9, 0, 0, 30)
+Toggle.Position = UDim2.new(0.05, 0, 0, 40)
+Toggle.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+Toggle.TextColor3 = Color3.new(1, 1, 1)
+Toggle.Text = "Auto Farm: OFF"
+Toggle.Font = Enum.Font.Gotham
+Toggle.TextSize = 14
+local toggleOn = false
+
+Instance.new("UICorner", Toggle).CornerRadius = UDim.new(0, 6)
+
+Toggle.MouseButton1Click:Connect(function()
+	toggleOn = not toggleOn
+	Toggle.Text = toggleOn and "Auto Farm: ON" or "Auto Farm: OFF"
+	if toggleOn then
+		startCollector()
+	else
+		stopCollector()
+	end
+end)
+
+local newRoundRemote = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("Gameplay") and ReplicatedStorage.Remotes.Gameplay:FindFirstChild("NewRound")
+if newRoundRemote then
+	newRoundRemote.OnClientEvent:Connect(function()
+		hasReset = false
+		hasExecutedOnce = false
+		if toggleOn then startCollector() end
+	end)
+end
